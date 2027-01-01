@@ -28,13 +28,14 @@ jobs:
     steps:
       - name: Download export
         run: |
-          mkdir site
-          curl -fsSL --retry 3 "https://kiukouki0310-arch.github.io/jms-export.tar.gz?t=$(date +%s)" -o export.tar.gz
-          tar -xzf export.tar.gz -C site
-          NEW_SHA="$(cat site/export-sha.txt)"
-          LIVE_SHA="$(curl -fsSL "https://apexforce-jp.github.io/jms/export-sha.txt?t=$(date +%s)" || true)"
+          T=$(date +%s)
+          NEW_SHA="$(curl -fsSL "https://kiukouki0310-arch.github.io/jms-export-sha.txt?t=$T")"
+          LIVE_SHA="$(curl -fsSL "https://apexforce-jp.github.io/jms/export-sha.txt?t=$T" || true)"
           echo "new=$NEW_SHA live=$LIVE_SHA"
-          if [ "$NEW_SHA" = "$LIVE_SHA" ] && [ "${{ github.event_name }}" = "schedule" ]; then echo "SKIP=1" >> "$GITHUB_ENV"; fi
+          if [ "$NEW_SHA" = "$LIVE_SHA" ] && [ "${{ github.event_name }}" = "schedule" ]; then echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+          mkdir site
+          curl -fsSL --retry 3 "https://kiukouki0310-arch.github.io/jms-export.tar.gz?t=$T" -o export.tar.gz
+          tar -xzf export.tar.gz -C site
       - if: env.SKIP != '1'
         uses: actions/upload-pages-artifact@v3
         with:
