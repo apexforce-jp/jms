@@ -1,0 +1,44 @@
+# Japan Made Simple を https://apexforce-jp.github.io/jms/ に公開する。
+# ページは非公開の apexforce-jp/eat-safe-japan でビルドされ、旧住所に jms-export.tar.gz として置かれる。
+# ここでは鍵を使わず、それを数分おきに取りに行って、変わっていれば公開する。
+name: Publish site
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Download export
+        run: |
+          mkdir site
+          curl -fsSL --retry 3 "https://kiukouki0310-arch.github.io/jms-export.tar.gz?t=$(date +%s)" -o export.tar.gz
+          tar -xzf export.tar.gz -C site
+          NEW_SHA="$(cat site/export-sha.txt)"
+          LIVE_SHA="$(curl -fsSL "https://apexforce-jp.github.io/jms/export-sha.txt?t=$(date +%s)" || true)"
+          echo "new=$NEW_SHA live=$LIVE_SHA"
+          if [ "$NEW_SHA" = "$LIVE_SHA" ] && [ "${{ github.event_name }}" = "schedule" ]; then echo "SKIP=1" >> "$GITHUB_ENV"; fi
+      - if: env.SKIP != '1'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - if: env.SKIP != '1'
+        id: deploy
+        uses: actions/deploy-pages@v4
