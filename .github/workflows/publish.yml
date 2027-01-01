@@ -5,7 +5,8 @@ name: Publish site
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # GitHub は毎時0分や10分刻みの時刻が混み、実行が抜けやすいので、半端な分にずらす
+    - cron: "4,13,23,34,43,53 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
