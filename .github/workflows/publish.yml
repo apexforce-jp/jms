@@ -7,11 +7,24 @@ on:
   schedule:
     # GitHub は毎時0分や10分刻みの時刻が混み、実行が抜けやすいので、半端な分にずらす
     - cron: "4,13,23,34,43,53 * * * *"
+  # 記事を書いた担当が push のあとに実行する。minutes を渡すと、その時間だけ書き出しの変化を見張り、変わるたびに公開して、時間が来たら終わる
+  # (schedule が長いあいだ動かないことがあるため。例: gh api -X POST .../dispatches -f ref=main -f 'inputs[minutes]=75')
   workflow_dispatch:
+    inputs:
+      minutes:
+        description: "書き出しの変化を見張る時間(分、最大90)"
+        default: "0"
+      until:
+        description: "自動で使う(見張りの終わりの時刻)"
+        default: ""
+      last:
+        description: "自動で使う(直前に公開した書き出し)"
+        default: ""
   push:
     branches: [main]
 
 permissions:
+  actions: write # 見張りを続けるとき、自分自身をもう一度実行する
   contents: read
   pages: write
   id-token: write
@@ -28,12 +41,28 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Download export
+        env:
+          EVENT: ${{ github.event_name }}
+          MINUTES: ${{ inputs.minutes }}
+          UNTIL: ${{ inputs.until }}
+          LAST: ${{ inputs.last }}
         run: |
+          new() { curl -fsSL "https://kiukouki0310-arch.github.io/jms-export-sha.txt?t=$(date +%s)"; }
+          case "$MINUTES" in ''|*[!0-9]*) MINUTES=0;; esac
+          case "$UNTIL" in *[!0-9]*) UNTIL="";; esac
+          [ "$MINUTES" -gt 90 ] && MINUTES=90
+          NOW=$(date +%s)
+          if [ -z "$UNTIL" ] && [ "$MINUTES" -gt 0 ]; then UNTIL=$((NOW + MINUTES * 60)); fi
+          [ -n "$UNTIL" ] && [ "$UNTIL" -gt $((NOW + 5400)) ] && UNTIL=$((NOW + 5400))
+          LIVE_SHA="$LAST"
+          [ -n "$LIVE_SHA" ] || LIVE_SHA="$(curl -fsSL "https://apexforce-jp.github.io/jms/export-sha.txt?t=$NOW" || true)"
+          NEW_SHA="$(new)"
+          while [ -n "$UNTIL" ] && [ "$NEW_SHA" = "$LIVE_SHA" ] && [ "$(date +%s)" -lt "$UNTIL" ]; do sleep 45; NEW_SHA="$(new || echo "$NEW_SHA")"; done
+          echo "new=$NEW_SHA live=$LIVE_SHA until=$UNTIL"
+          echo "UNTIL=$UNTIL" >> "$GITHUB_ENV"
+          echo "NEW_SHA=$NEW_SHA" >> "$GITHUB_ENV"
+          if [ "$NEW_SHA" = "$LIVE_SHA" ] && { [ "$EVENT" = "schedule" ] || [ -n "$UNTIL" ]; }; then echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           T=$(date +%s)
-          NEW_SHA="$(curl -fsSL "https://kiukouki0310-arch.github.io/jms-export-sha.txt?t=$T")"
-          LIVE_SHA="$(curl -fsSL "https://apexforce-jp.github.io/jms/export-sha.txt?t=$T" || true)"
-          echo "new=$NEW_SHA live=$LIVE_SHA"
-          if [ "$NEW_SHA" = "$LIVE_SHA" ] && [ "${{ github.event_name }}" = "schedule" ]; then echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           mkdir site
           curl -fsSL --retry 3 "https://kiukouki0310-arch.github.io/jms-export.tar.gz?t=$T" -o export.tar.gz
           tar -xzf export.tar.gz -C site
@@ -44,3 +73,9 @@ jobs:
       - if: env.SKIP != '1'
         id: deploy
         uses: actions/deploy-pages@v4
+      - name: Keep watching
+        if: env.SKIP != '1' && env.UNTIL != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(date +%s)" -lt "$UNTIL" ] && gh workflow run publish.yml -R "$GITHUB_REPOSITORY" --ref main -f until="$UNTIL" -f last="$NEW_SHA" || true
