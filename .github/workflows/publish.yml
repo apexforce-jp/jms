@@ -74,8 +74,11 @@ jobs:
         id: deploy
         uses: actions/deploy-pages@v4
       - name: Keep watching
-        if: env.SKIP != '1' && env.UNTIL != ''
+        # 公開が一時的な不調で失敗しても見張りを止めない(last を空にして、同じ書き出しをもう一度公開する)
+        if: ${{ !cancelled() && env.SKIP != '1' && env.UNTIL != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          OK: ${{ steps.deploy.outcome }}
         run: |
+          [ "$OK" = success ] || { NEW_SHA=""; sleep 60; }
           [ "$(date +%s)" -lt "$UNTIL" ] && gh workflow run publish.yml -R "$GITHUB_REPOSITORY" --ref main -f until="$UNTIL" -f last="$NEW_SHA" || true
